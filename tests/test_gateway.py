@@ -1,4 +1,6 @@
 """Conformance / attack scenarios. Run: python3 -m unittest discover -s tests -v"""
+import base64
+import json
 import os
 import sys
 import unittest
@@ -6,6 +8,7 @@ import unittest
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 from gateway import Gateway, Issuer, make_proof
+from gateway.tokens import sign
 
 ISSUER_KEY = b"demo-issuer-key-change-me"
 HOLDER_SECRET = b"agent-holder-secret"
@@ -150,6 +153,74 @@ class GatewayTests(unittest.TestCase):
         d = self.call(token)
         self.assertFalse(d.allowed)
         self.assertEqual(d.reason, "chain_link_broken")
+
+    # -- Regression tests: fail-open bugs found in review ---------------
+
+    def _resign_without(self, token, *drop_keys):
+        """Decode a token, drop payload keys, re-sign with the issuer key.
+        Simulates a token minted without those claims (valid signature)."""
+        payload_b64 = token.split(".")[1]
+        payload = json.loads(base64.urlsafe_b64decode(
+            payload_b64 + "=" * (-len(payload_b64) % 4)))
+        for key in drop_keys:
+            payload.pop(key, None)
+        return sign(payload, ISSUER_KEY), payload
+
+    def test_16_unknown_kid_blocked(self):
+        # cnf.kid not registered with the gateway: proof must not be
+        # silently skipped (previously ALLOW -- fail open).
+        token = self.issuer.issue(valid_chain(), AUD,
+                                  holder_kid="unregistered-key", now=NOW)
+        d = self.call(token)
+        self.assertFalse(d.allowed)
+        self.assertEqual(d.reason, "proof_key_unknown")
+
+    def test_17_missing_cnf_blocked(self):
+        # No cnf claim at all: removing the binding must not bypass PoP.
+        token = self.issuer.issue(valid_chain(), AUD, now=NOW)
+        token, _ = self._resign_without(token, "cnf")
+        d = self.call(token)
+        self.assertFalse(d.allowed)
+        self.assertEqual(d.reason, "proof_binding_missing")
+
+    def test_18_string_amount_over_cap_blocked(self):
+        token = self.issuer.issue(valid_chain(), AUD, now=NOW)
+        d = self.call(token, amount="50000")  # string must not bypass cap
+        self.assertFalse(d.allowed)
+        self.assertEqual(d.reason, "argument_cap_exceeded:amount")
+
+    def test_19_negative_amount_over_cap_blocked(self):
+        token = self.issuer.issue(valid_chain(), AUD, now=NOW)
+        d = self.call(token, amount=-50_000)  # magnitude counts, not sign
+        self.assertFalse(d.allowed)
+        self.assertEqual(d.reason, "argument_cap_exceeded:amount")
+
+    def test_20_non_numeric_amount_blocked(self):
+        token = self.issuer.issue(valid_chain(), AUD, now=NOW)
+        d = self.call(token, amount="lots")
+        self.assertFalse(d.allowed)
+        self.assertEqual(d.reason, "argument_invalid:amount")
+
+    def test_21_boolean_amount_blocked(self):
+        token = self.issuer.issue(valid_chain(), AUD, now=NOW)
+        d = self.call(token, amount=True)  # bool is an int subclass
+        self.assertFalse(d.allowed)
+        self.assertEqual(d.reason, "argument_invalid:amount")
+
+    def test_22_numeric_string_amount_within_cap_allowed(self):
+        token = self.issuer.issue(valid_chain(), AUD, now=NOW)
+        d = self.call(token, amount="500")  # coerced, within cap
+        self.assertTrue(d.allowed, d)
+
+    def test_23_leaf_token_jti_revoked_blocked(self):
+        # Revoking the presented token's own jti must deny, even though
+        # every chain hop is still valid.
+        token = self.issuer.issue(valid_chain(), AUD, now=NOW)
+        _, payload = self._resign_without(token)
+        self.gw.revoke(jti=payload["jti"])
+        d = self.call(token)
+        self.assertFalse(d.allowed)
+        self.assertEqual(d.reason, "token_revoked")
 
 
 if __name__ == "__main__":
