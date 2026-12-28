@@ -227,7 +227,7 @@ footer code{color:var(--cyan)}
     <div class="stats">
       <div class="stat"><div class="num" data-count="9">0</div><div class="lbl">verification checks, in order</div></div>
       <div class="stat"><div class="num" data-count="8">0</div><div class="lbl">live attack scenarios</div></div>
-      <div class="stat"><div class="num" data-count="15">0</div><div class="lbl">conformance tests passing</div></div>
+      <div class="stat"><div class="num" data-count="23">0</div><div class="lbl">conformance tests passing</div></div>
       <div class="stat"><div class="num" data-count="0">0</div><div class="lbl">hardcoded decisions</div></div>
     </div>
   </header>
@@ -270,11 +270,11 @@ const CHECKS = [
   ["Audience binding (token-rebind check)", ["audience_mismatch_token_rebind"]],
   ["Chain structure & depth", ["missing_delegation_chain","delegation_depth_exceeded","chain_link_broken"]],
   ["Expiry, per hop",      ["token_expired","hop_expired"]],
-  ["Revocation, per hop",  ["hop_revoked"]],
+  ["Revocation (leaf token + per hop)",  ["token_revoked","hop_revoked"]],
   ["Scope attenuation (only narrows)", ["scope_escalation"]],
   ["Required scope",       ["insufficient_scope"]],
-  ["Tool allowlist & argument caps", ["tool_not_allowed","argument_cap_exceeded"]],
-  ["Proof-of-possession",  ["proof_missing","proof_replay","proof_key_mismatch"]],
+  ["Tool allowlist & argument caps", ["tool_not_allowed","argument_cap_exceeded","argument_invalid"]],
+  ["Proof-of-possession",  ["proof_binding_missing","proof_key_unknown","proof_missing","proof_replay","proof_key_mismatch"]],
 ];
 const $ = id => document.getElementById(id);
 const esc = s => String(s).replace(/[&<>"']/g,

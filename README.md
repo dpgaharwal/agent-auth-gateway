@@ -19,15 +19,26 @@ No production users; local demo keys only.
 3. **Chain structure** — chain present, depth within limit, each hop's actor
    matches the previous hop's delegate.
 4. **Expiry per hop** — an expired intermediate hop blocks a valid leaf.
-5. **Revocation per hop** — revoking any upstream hop/actor blocks the leaf
-   (cascade revocation at verification time).
+5. **Revocation** — the presented (leaf) token's own `jti` is checked
+   first (`token_revoked`), then every hop/actor: revoking any upstream
+   hop blocks the leaf (cascade revocation at verification time).
 6. **Scope attenuation** — each hop's scope must be a subset of its parent;
    scope can only narrow, never widen.
 7. **Required scope** — leaf scope must cover what the call needs.
 8. **Tool + argument policy** — MCP tool allowlist and argument caps
-   (e.g. `amount <= 10000`) enforced in code, not prompts.
-9. **Proof-of-possession** — DPoP-style proof: presenter must hold the key
-   the token is bound to (`cnf.kid`); nonce replay is blocked.
+   (e.g. `amount <= 10000`) enforced in code, not prompts. Caps fail
+   closed on type tricks: numeric strings are coerced (`"50000"` does
+   not slip past), non-numeric and boolean values are rejected
+   (`argument_invalid:<name>`), and the cap applies to magnitude, so
+   negative amounts cannot bypass it either.
+9. **Proof-of-possession** — presenter must prove it holds the key the
+   token is bound to (`cnf.kid`); nonce replay is blocked. When holder
+   secrets are configured, proof is required and fails closed: a missing
+   `cnf`/`kid` denies (`proof_binding_missing`) and an unregistered kid
+   denies (`proof_key_unknown`) instead of skipping the check. Only when
+   no holder secrets are configured at all is proof not required — an
+   explicit operator choice (e.g. relying on mTLS), never something the
+   token presenter can trigger by dropping claims.
 
 Every decision returns a machine-readable reason code plus chain depth,
 actors and effective scope — the evidence a security team would log.
@@ -68,7 +79,7 @@ lives in `ui_page.py` so the MVP stays dependency-free.
 
 Python 3.10+, standard library only — no installs, no external services.
 
-## Conformance / attack suite (15 scenarios, all passing)
+## Conformance / attack suite (23 gateway scenarios, all passing)
 
 Valid 3-hop narrowing chain allowed · scope escalation at hop 3 blocked ·
 revoked upstream blocks valid leaf · expired intermediate hop blocked ·
@@ -76,7 +87,13 @@ expired leaf blocked · token rebind to another audience blocked · missing
 chain blocked · delegation depth exceeded · tampered token blocked · tool
 outside allowlist blocked · argument cap exceeded blocked · proof replay
 blocked · proof key mismatch blocked · insufficient scope blocked · broken
-chain link blocked.
+chain link blocked · unknown `cnf.kid` blocked · missing `cnf` blocked ·
+string amount over cap blocked · negative amount over cap blocked ·
+non-numeric amount blocked · boolean amount blocked · numeric-string
+amount within cap allowed · leaf token `jti` revoked blocked.
+
+Plus 5 UI smoke tests — 28 tests total via
+`python3 -m unittest discover -s tests`.
 
 ## Design decisions
 
@@ -95,7 +112,14 @@ chain link blocked.
   (e.g. ZeroID-style agent identity) instead of the bundled demo issuer.
 - Revocation is an in-memory set here; production needs a status list /
   introspection endpoint with an explicit fail-open vs fail-closed policy.
-- Proof-of-possession is DPoP-*style* (HMAC over audience+tool+nonce);
-  full DPoP (RFC 9449) uses asymmetric keys and `htu`/`htm` claims.
-- Next: HTTP reverse-proxy mode in front of a real MCP server, Java/Spring
-  Boot port, decision-log export, larger attack corpus.
+- Proof-of-possession here is **shared-secret auth, not DPoP**. The proof
+  is an HMAC over audience+tool+nonce using a secret the gateway itself
+  holds, which means the gateway could forge any agent's proof — the
+  presenter proves nothing the verifier doesn't already know. This is
+  not DPoP (RFC 9449) and should not be described as such. Real DPoP:
+  the holder signs with its own private key and the token carries the
+  public key's thumbprint in `cnf.jkt`, so the verifier can check the
+  proof but cannot produce one.
+- Next: asymmetric proof-of-possession (real DPoP, `cnf.jkt`), HTTP
+  reverse-proxy mode in front of a real MCP server, Java/Spring Boot
+  port, decision-log export, larger attack corpus.

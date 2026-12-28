@@ -1,12 +1,12 @@
 {
-  "generated_at_unix": 1798428229,
+  "generated_at_unix": 1798439408,
   "suite": "agent-auth-gateway conformance v1",
-  "scenarios_passed": 15,
+  "scenarios_passed": 28,
   "exit_code": 0,
   "raw_output_tail": [
     "",
     "----------------------------------------------------------------------",
-    "Ran 15 tests in 0.003s",
+    "Ran 28 tests in 0.546s",
     "",
     "OK"
   ]
