@@ -35,10 +35,36 @@ actors and effective scope — the evidence a security team would log.
 ## Run it
 
 ```bash
+python3 ui_server.py                             # visual dashboard (see below)
 python3 demo.py                                  # allow vs block walkthrough
-python3 -m unittest discover -s tests -v         # 15 conformance scenarios
+python3 -m unittest discover -s tests -v         # conformance + UI smoke tests
 python3 conformance.py                           # same suite + JSON report
 ```
+
+## Visual UI
+
+```bash
+python3 ui_server.py            # then open http://127.0.0.1:8765/
+python3 ui_server.py --port 9000
+```
+
+A single-page security dashboard (dark, mobile-readable, no external
+assets — works offline). Pick a scenario — legit 3-hop delegation, token
+rebind, scope escalation, revoked upstream, argument cap, tool not on
+allowlist, expired hop, proof replay — and it visualizes:
+
+- the delegation chain (`user:durga -> agent:planner -> agent:executor`)
+  with scope chips per hop, dropped scopes struck through so the
+  narrowing is visible;
+- the tool call being attempted (tool, amount, audience, required scope);
+- the gateway decision: **ALLOW** (green) / **DENY** (red) with reason
+  code, chain depth, actors and effective scope, plus the 9-step
+  verification pipeline with the failed check highlighted.
+
+Decisions are not hardcoded in the page: `ui_server.py` (stdlib
+`http.server`) issues a fresh token per scenario and runs the real
+`Gateway.verify` via `GET /api/verify?scenario=<id>`. The page itself
+lives in `ui_page.py` so the MVP stays dependency-free.
 
 Python 3.10+, standard library only — no installs, no external services.
 
