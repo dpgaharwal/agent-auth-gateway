@@ -6,7 +6,7 @@ checks, in order (fail closed on any failure):
   2. audience binding        -> token-rebind detection
   3. chain present, depth within limit, actors link hop-to-hop
   4. every hop unexpired     -> expired intermediate hop blocks leaf
-  5. no hop revoked          -> revoked upstream blocks valid leaf
+  5. token/hops not revoked  -> revoked leaf or upstream blocks the call
   6. scope only narrows      -> per-hop attenuation; escalation blocked
   7. leaf scope covers the requested scope
   8. tool on allowlist, argument caps (e.g. amount) respected
@@ -16,6 +16,7 @@ Every decision returns a machine-readable reason code so the caller can
 log evidence: who delegated, chain depth, why allowed/denied.
 """
 import hmac
+import math
 import time
 from dataclasses import dataclass, field
 
@@ -65,6 +66,12 @@ class Gateway:
         actors = [h.get("actor", "?") for h in chain]
         depth = len(chain)
 
+        # The presented (leaf) token itself is revocable by its own jti,
+        # not only via its chain hops. In an incident this is usually the
+        # first thing revoked, so check it before anything else trusts it.
+        if payload.get("jti") in self.revoked_jtis:
+            return Decision(False, "token_revoked", depth, actors)
+
         # Audience binding: a token minted for API-A presented to API-B
         # is a rebind, even if every signature is valid.
         if payload.get("aud") != audience:
@@ -102,13 +109,38 @@ class Gateway:
             return Decision(False, "tool_not_allowed", depth, actors, effective)
 
         for name, cap in self.argument_caps.items():
+            if name not in (arguments or {}):
+                continue
             value = (arguments or {}).get(name)
-            if isinstance(value, (int, float)) and value > cap:
+            # Fail closed on type tricks: booleans are not amounts (bool is
+            # an int subclass), numeric strings are coerced so "50000"
+            # cannot slip past the cap, anything non-numeric is rejected,
+            # and the cap applies to magnitude so -50000 cannot pass either.
+            if isinstance(value, bool):
+                return Decision(False, f"argument_invalid:{name}", depth, actors, effective)
+            if isinstance(value, str):
+                try:
+                    value = float(value.strip())
+                except ValueError:
+                    return Decision(False, f"argument_invalid:{name}", depth, actors, effective)
+            if not isinstance(value, (int, float)) or not math.isfinite(value):
+                return Decision(False, f"argument_invalid:{name}", depth, actors, effective)
+            if abs(value) > cap:
                 return Decision(False, f"argument_cap_exceeded:{name}", depth, actors, effective)
 
-        # Proof-of-possession (DPoP-style): token is bound to a holder key.
-        kid = (payload.get("cnf") or {}).get("kid")
-        if kid in self.holder_secrets:
+        # Proof-of-possession: token is bound to a holder key via cnf.kid.
+        # If holder secrets are configured, proof is REQUIRED and this
+        # fails closed: a missing cnf/kid or an unregistered kid denies
+        # instead of silently skipping the check. Only when no holder
+        # secrets are configured at all is proof not required (explicit
+        # no-proof mode, e.g. a deployment relying on mTLS instead) --
+        # that choice is the operator's, never the token presenter's.
+        if self.holder_secrets:
+            kid = (payload.get("cnf") or {}).get("kid")
+            if not kid:
+                return Decision(False, "proof_binding_missing", depth, actors, effective)
+            if kid not in self.holder_secrets:
+                return Decision(False, "proof_key_unknown", depth, actors, effective)
             if not proof or not nonce:
                 return Decision(False, "proof_missing", depth, actors, effective)
             if nonce in self._seen_nonces:

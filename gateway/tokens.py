@@ -89,7 +89,9 @@ class Issuer:
 
 
 def make_proof(holder_secret: bytes, audience: str, tool: str, nonce: str) -> str:
-    """DPoP-style proof: holder signs audience+tool+nonce, proving the
-    presenter holds the key the token was bound to (cnf.kid)."""
+    """Shared-secret proof (NOT DPoP): HMAC over audience+tool+nonce with
+    a secret the gateway also holds, so the gateway could forge it.
+    Real DPoP (RFC 9449) has the holder sign with a private key and the
+    token carry the public key thumbprint in cnf.jkt."""
     msg = f"{audience}|{tool}|{nonce}".encode()
     return _b64url(hmac.new(holder_secret, msg, hashlib.sha256).digest())
